@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Guitar Tuner</title>
-<meta name="description" content="정밀 스트로브 기타 튜너 — 실시간 피치 감지, 6줄 프리셋, 오프라인 사용">
+<meta name="description" content="정밀 LED 스트로브 기타 튜너 — 실시간 피치 감지, 6줄 프리셋, 오프라인 사용">
 <meta name="theme-color" content="#0b0d10">
 <meta name="color-scheme" content="dark">
 <meta name="mobile-web-app-capable" content="yes">
@@ -23,9 +23,11 @@
   <header class="topbar">
     <div class="brand">
       <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M4 17.5a8 8 0 0 1 16 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-        <path d="M12 17.5V6.5" stroke="#10b981" stroke-width="2" stroke-linecap="round"/>
-        <circle cx="12" cy="17.5" r="1.9" fill="#10b981"/>
+        <rect x="2.5" y="9" width="2.2" height="6" rx="1" fill="currentColor" opacity=".35"/>
+        <rect x="6.5" y="6.5" width="2.2" height="11" rx="1" fill="currentColor" opacity=".6"/>
+        <rect x="10.5" y="4" width="3" height="16" rx="1.2" fill="#10b981"/>
+        <rect x="15.3" y="6.5" width="2.2" height="11" rx="1" fill="currentColor" opacity=".6"/>
+        <rect x="19.3" y="9" width="2.2" height="6" rx="1" fill="currentColor" opacity=".35"/>
       </svg>
       <span class="brand-name">GUITAR TUNER</span>
     </div>
@@ -39,9 +41,6 @@
   <nav class="presets" id="presets" aria-label="튜닝 프리셋"></nav>
 
   <main class="panel">
-    <div class="arc-wrap" id="arcWrap">
-      <canvas id="arcCanvas" aria-hidden="true"></canvas>
-    </div>
 
     <div class="note-display" id="noteDisplay" data-mode="idle" data-state="idle">
       <div class="note-letter-row">
@@ -49,6 +48,14 @@
         <span class="note-marks"><span class="note-acc" id="noteAcc"></span><span class="note-oct" id="noteOct"></span></span>
       </div>
       <div class="note-sub" id="noteSub">마이크를 켜고 연주하세요</div>
+    </div>
+
+    <div class="ledbar-wrap" id="ledWrap">
+      <canvas id="ledCanvas" aria-hidden="true"></canvas>
+    </div>
+
+    <div class="strobe-wrap" id="strobeWrap">
+      <canvas id="strobeCanvas" aria-hidden="true"></canvas>
     </div>
 
     <div class="readout" id="readout">
@@ -66,9 +73,6 @@
       </div>
     </div>
 
-    <div class="strobe-wrap" id="strobeWrap">
-      <canvas id="strobeCanvas" aria-hidden="true"></canvas>
-    </div>
   </main>
 
   <section class="strings-section">

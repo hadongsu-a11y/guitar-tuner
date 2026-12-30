@@ -2,7 +2,7 @@
 
 /* Guitar Tuner — cache-first offline service worker. */
 
-var CACHE_NAME = 'guitar-tuner-v1';
+var CACHE_NAME = 'guitar-tuner-v2';
 var ASSETS = [
   './',
   './index.html',

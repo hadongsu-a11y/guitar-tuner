@@ -29,7 +29,8 @@
   var IN_TUNE_OUT_CENTS = 5.5;  // hysteresis
   var IN_TUNE_HOLD_MS = 320;    // must hold ±3¢ this long to mark a string tuned
 
-  var METER_RANGE = 50;         // ±50 cents on the arc
+  var METER_RANGE = 50;         // ±50 cents full scale
+  var LED_N = 13;               // LED segments per side
   var STROBE_PX_PER_CENT = 8.5; // strobe drift speed
   var STROBE_DEADZONE = 0.6;    // cents — strobe locked when closer than this
 
@@ -69,8 +70,8 @@
   function $(id) { return document.getElementById(id); }
 
   var elPresets = $('presets');
-  var elArcWrap = $('arcWrap');
-  var elArcCanvas = $('arcCanvas');
+  var elLedWrap = $('ledWrap');
+  var elLedCanvas = $('ledCanvas');
   var elStrobeWrap = $('strobeWrap');
   var elStrobeCanvas = $('strobeCanvas');
   var elNoteDisplay = $('noteDisplay');
@@ -95,7 +96,7 @@
   var elCalValue = $('calValue');
   var elToast = $('toast');
 
-  var arcCanvasCtx = null;
+  var ledCanvasCtx = null;
   var strobeCanvasCtx = null;
 
   // ------------------------------------------------------------------ state
@@ -152,12 +153,12 @@
     alpha: 0,
     state: 'idle',
     rgb: [122, 134, 150],
-    needle: 0,
+    smoothCents: 0,
     strobePhase: 0,
     lastTs: 0
   };
 
-  var arcGeo = { w: 0, h: 0, dpr: 1, cx: 0, cy: 0, R: 0 };
+  var ledGeo = { w: 0, h: 0, dpr: 1, padX: 24, centerW: 24, gap: 3, segW: 7, top: 4, segH: 40 };
   var sgeo = { w: 0, h: 0, dpr: 1, period: 32 };
 
   var ref = { osc: null, osc2: null, gain: null, endTimer: 0 };
@@ -307,7 +308,7 @@
     pitch.smoothLog2 = null;
     pitch.lastGoodAt = 0;
     live.valid = false;
-    view.needle = 0;
+    view.smoothCents = 0;
     view.alpha = 0;
     state.lastAnalyzeAt = 0;
     track.idx = -1;
@@ -1002,11 +1003,10 @@
       letter = live.note.letter;
       acc = live.note.acc;
       oct = String(live.note.oct);
-      var c = live.cents;
-      var a = Math.abs(c);
       if (stateName === 'tuned') sub = '정음';
-      else if (c < 0) sub = a > 50 ? '많이 높여 주세요' : '조금 높여 주세요';
-      else sub = a > 50 ? '많이 낮춰 주세요' : '조금 낮춰 주세요';
+      else if (stateName === 'flat') sub = '낮음 ♭';
+      else if (stateName === 'sharp') sub = '높음 ♯';
+      else sub = live.cents < 0 ? '낮음 ♭' : '높음 ♯';
     } else if (preset.strings && state.manualIdx >= 0) {
       var s = preset.strings[state.manualIdx];
       mode = 'target';
@@ -1058,31 +1058,31 @@
 
   // ------------------------------------------------------------------ canvas layout
 
-  function layoutArc() {
-    var rect = elArcWrap.getBoundingClientRect();
+  function layoutLED() {
+    var rect = elLedWrap.getBoundingClientRect();
     var w = rect.width;
     var h = rect.height;
     if (w < 2 || h < 2) return;
     var dpr = Math.min(window.devicePixelRatio || 1, 3);
-    if (w === arcGeo.w && h === arcGeo.h && dpr === arcGeo.dpr) return;
-    arcGeo.w = w;
-    arcGeo.h = h;
-    arcGeo.dpr = dpr;
-    elArcCanvas.width = Math.round(w * dpr);
-    elArcCanvas.height = Math.round(h * dpr);
-
-    var rByW = w / 2 - 41;   // ±50 labels fit at R + 27
-    var rByH = h - 47;       // 0 label + hub fit vertically
-    var R = Math.min(rByW, rByH, 170);
-    if (R < 34) R = 34;
-    arcGeo.R = R;
-    arcGeo.cx = w / 2;
-    var dialH = R + 43;
-    var top = Math.max(2, (h - dialH) / 2);
-    arcGeo.cy = top + 33 + R;
-
-    var fs = clamp(R * 0.66, 52, 96);
-    elNoteDisplay.style.fontSize = Math.round(fs) + 'px';
+    if (w === ledGeo.w && h === ledGeo.h && dpr === ledGeo.dpr) return;
+    ledGeo.w = w;
+    ledGeo.h = h;
+    ledGeo.dpr = dpr;
+    elLedCanvas.width = Math.round(w * dpr);
+    elLedCanvas.height = Math.round(h * dpr);
+    var padX = Math.max(22, Math.round(w * 0.075));
+    var centerW = Math.max(22, Math.round(w * 0.07));
+    var gap = 3;
+    var area = w - padX * 2 - centerW;
+    var segW = (area - 2 * (LED_N - 1) * gap) / (2 * LED_N);
+    if (segW < 3) segW = 3;
+    ledGeo.padX = padX;
+    ledGeo.centerW = centerW;
+    ledGeo.gap = gap;
+    ledGeo.segW = segW;
+    var vPad = Math.max(3, Math.round(h * 0.05));
+    ledGeo.top = vPad;
+    ledGeo.segH = h - vPad * 2;
   }
 
   function layoutStrobe() {
@@ -1097,133 +1097,163 @@
     sgeo.dpr = dpr;
     elStrobeCanvas.width = Math.round(w * dpr);
     elStrobeCanvas.height = Math.round(h * dpr);
-    sgeo.period = Math.max(22, Math.round(h * 0.74));
+    sgeo.period = Math.max(26, Math.round(h * 0.8));
   }
 
   // ------------------------------------------------------------------ canvas drawing
 
-  function drawArc() {
-    var ctx = arcCanvasCtx;
+  function roundRect(c, x, y, w, h, r) {
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.arcTo(x + w, y, x + w, y + h, r);
+    c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r);
+    c.arcTo(x, y, x + w, y, r);
+    c.closePath();
+  }
+
+  function drawLED() {
+    var ctx = ledCanvasCtx;
     if (!ctx) return;
-    var w = arcGeo.w;
-    var h = arcGeo.h;
+    var w = ledGeo.w;
+    var h = ledGeo.h;
     if (w < 2 || h < 2) return;
-    ctx.setTransform(arcGeo.dpr, 0, 0, arcGeo.dpr, 0, 0);
+    ctx.setTransform(ledGeo.dpr, 0, 0, ledGeo.dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    var cx = arcGeo.cx;
-    var cy = arcGeo.cy;
-    var R = arcGeo.R;
+    var N = LED_N;
+    var segW = ledGeo.segW;
+    var gap = ledGeo.gap;
+    var top = ledGeo.top;
+    var segH = ledGeo.segH;
+    var padX = ledGeo.padX;
+    var gridW = N * segW + (N - 1) * gap;
+    var leftStart = padX;
+    var rightStart = w - padX - gridW;
+    var cx = w / 2;
+    var rad = Math.min(3, segW * 0.34);
+
     var rgb = view.rgb;
-    var col = 'rgb(' + (rgb[0] | 0) + ',' + (rgb[1] | 0) + ',' + (rgb[2] | 0) + ')';
+    var r = rgb[0] | 0;
+    var g = rgb[1] | 0;
+    var b = rgb[2] | 0;
     var alpha = view.alpha;
+    var live = alpha > 0.04 && live.valid;
+    var cAbs = Math.min(METER_RANGE, Math.abs(view.smoothCents));
+    var neg = view.smoothCents < 0;
+    var step = METER_RANGE / N;
+    var i, x;
 
-    // track (180° arc, left → right over the top)
-    ctx.lineCap = 'butt';
-    ctx.strokeStyle = 'rgba(255,255,255,0.085)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, R, Math.PI, 2 * Math.PI);
-    ctx.stroke();
-
-    // in-tune target zone (±3¢) on the track
-    var zone = (IN_TUNE_CENTS / METER_RANGE) * (Math.PI / 2);
-    ctx.strokeStyle = (alpha > 0.35 && view.state === 'tuned') ? col : 'rgba(16,185,129,0.55)';
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(cx, cy, R, -Math.PI / 2 - zone, -Math.PI / 2 + zone);
-    ctx.stroke();
-    ctx.lineCap = 'butt';
-
-    // ticks every 5¢; major at ±25 and ±50
-    for (var cv = -50; cv <= 50; cv += 5) {
-      var ang = (cv / METER_RANGE) * (Math.PI / 2);
-      var ux = Math.sin(ang);
-      var uy = -Math.cos(ang);
-      var major = (cv % 25) === 0;
-      var r1 = R + 5;
-      var r2 = R + (major ? 15 : 10);
-      ctx.beginPath();
-      ctx.moveTo(cx + ux * r1, cy + uy * r1);
-      ctx.lineTo(cx + ux * r2, cy + uy * r2);
-      ctx.strokeStyle = major ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.16)';
-      ctx.lineWidth = major ? 1.7 : 1;
-      ctx.stroke();
+    // unlit segments
+    ctx.fillStyle = 'rgba(255,255,255,0.055)';
+    for (i = 0; i < N; i++) {
+      x = leftStart + i * (segW + gap);
+      roundRect(ctx, x, top, segW, segH, rad);
+      ctx.fill();
+      x = rightStart + i * (segW + gap);
+      roundRect(ctx, x, top, segW, segH, rad);
+      ctx.fill();
     }
 
-    // cent labels outside the arc
-    ctx.font = '600 9.5px -apple-system, "SF Pro Text", "Helvetica Neue", Arial, sans-serif';
+    // lit segments: from the centre outward on the active side
+    if (live) {
+      var last = Math.min(N, Math.ceil(cAbs / step));
+      for (var k = 1; k <= N; k++) {
+        var bri = clamp((cAbs - (k - 1) * step) / step, 0, 1);
+        if (bri <= 0.01) continue;
+        x = neg ? (leftStart + (N - k) * (segW + gap)) : (rightStart + (k - 1) * (segW + gap));
+        var a = (0.22 + 0.68 * bri) * Math.min(1, alpha + 0.25);
+        if (k === last || k === last - 1) a = Math.min(1, a + 0.14);
+        ctx.fillStyle = 'rgba(' + r + ',' + g + ',' + b + ',' + a.toFixed(3) + ')';
+        roundRect(ctx, x, top, segW, segH, rad);
+        ctx.fill();
+
+        if (k === last && bri > 0.12) {
+          ctx.save();
+          ctx.shadowColor = 'rgba(' + r + ',' + g + ',' + b + ',0.95)';
+          ctx.shadowBlur = 16;
+          ctx.fillStyle = 'rgba(' + r + ',' + g + ',' + b + ',' + (0.85 * alpha).toFixed(3) + ')';
+          roundRect(ctx, x, top, segW, segH, rad);
+          ctx.fill();
+          ctx.restore();
+          ctx.fillStyle = 'rgba(255,255,255,' + ((0.3 + 0.4 * bri) * alpha).toFixed(3) + ')';
+          roundRect(ctx, x + segW * 0.27, top + segH * 0.14, segW * 0.46, segH * 0.72, Math.min(2, segW * 0.22));
+          ctx.fill();
+        }
+      }
+    }
+
+    // ♭ / ♯ direction marks at the outer ends
+    var glyph = Math.round(Math.min(26, segH * 0.52));
+    ctx.font = '800 ' + glyph + 'px -apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    var labelR = R + 27;
-    var labels = [-50, -25, 0, 25, 50];
-    for (var li = 0; li < labels.length; li++) {
-      var lv = labels[li];
-      var la = (lv / METER_RANGE) * (Math.PI / 2);
-      var lx = cx + Math.sin(la) * labelR;
-      var ly = cy - Math.cos(la) * labelR;
-      ctx.fillStyle = lv === 0 ? 'rgba(16,185,129,0.85)' : 'rgba(255,255,255,0.34)';
-      ctx.fillText(lv === 0 ? '0' : (lv > 0 ? '+' + lv : '−' + Math.abs(lv)), lx, ly);
-    }
+    var sideLit = live && cAbs >= 0.8;
+    var leftOn = sideLit && neg;
+    var rightOn = sideLit && !neg;
 
-    // soft in-tune glow at the top of the arc
-    if (view.state === 'tuned' && alpha > 0.4) {
-      var gg = ctx.createRadialGradient(cx, cy - R, 0, cx, cy - R, 58);
-      gg.addColorStop(0, 'rgba(16,185,129,' + (0.30 * alpha).toFixed(3) + ')');
-      gg.addColorStop(1, 'rgba(16,185,129,0)');
-      ctx.fillStyle = gg;
-      ctx.fillRect(cx - 62, cy - R - 62, 124, 124);
-    }
-
-    // coloured arc from 0 to the needle
-    var nCents = clamp(view.needle, -METER_RANGE, METER_RANGE);
-    var nAng = (nCents / METER_RANGE) * (Math.PI / 2);
-    if (Math.abs(nAng) > 0.002 && alpha > 0.04) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + nAng, nAng < 0);
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 3.5;
-      ctx.lineCap = 'round';
-      ctx.shadowColor = col;
+    ctx.fillStyle = leftOn ? 'rgba(' + r + ',' + g + ',' + b + ',0.95)' : 'rgba(255,255,255,0.26)';
+    if (leftOn) {
+      ctx.shadowColor = 'rgba(' + r + ',' + g + ',' + b + ',0.8)';
       ctx.shadowBlur = 10;
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-      ctx.lineCap = 'butt';
     }
-
-    // needle (tapered wedge from the hub to the arc)
-    var a = -Math.PI / 2 + nAng;
-    var dx = Math.cos(a);
-    var dy = Math.sin(a);
-    var px = -dy;
-    var py = dx;
-    var rBase = 9;
-    var rTip = R - 4;
-    var bw = 3.6;
-    ctx.beginPath();
-    ctx.moveTo(cx + dx * rBase + px * bw, cy + dy * rBase + py * bw);
-    ctx.lineTo(cx + dx * rTip, cy + dy * rTip);
-    ctx.lineTo(cx + dx * rBase - px * bw, cy + dy * rBase - py * bw);
-    ctx.closePath();
-    ctx.fillStyle = col;
-    ctx.shadowColor = col;
-    ctx.shadowBlur = view.state === 'tuned' ? 18 : 9;
-    ctx.fill();
+    ctx.fillText('♭', padX * 0.5, h / 2 + 1);
     ctx.shadowBlur = 0;
 
-    // hub
+    ctx.fillStyle = rightOn ? 'rgba(' + r + ',' + g + ',' + b + ',0.95)' : 'rgba(255,255,255,0.26)';
+    if (rightOn) {
+      ctx.shadowColor = 'rgba(' + r + ',' + g + ',' + b + ',0.8)';
+      ctx.shadowBlur = 10;
+    }
+    ctx.fillText('♯', w - padX * 0.5, h / 2 + 1);
+    ctx.shadowBlur = 0;
+
+    // centre diamond: the 0¢ reference
+    var tunedNow = view.state === 'tuned' && alpha > 0.35;
+    var dRx = Math.min(ledGeo.centerW * 0.44, 11);
+    var dRy = segH * 0.5;
+    var dcy = top + segH / 2;
+
     ctx.beginPath();
-    ctx.arc(cx, cy, 10, 0, Math.PI * 2);
-    ctx.fillStyle = '#0b0f14';
-    ctx.fill();
-    ctx.lineWidth = 1.6;
-    ctx.strokeStyle = col;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx, cy, 2.8, 0, Math.PI * 2);
-    ctx.fillStyle = col;
-    ctx.fill();
+    ctx.moveTo(cx, dcy - dRy);
+    ctx.lineTo(cx + dRx, dcy);
+    ctx.lineTo(cx, dcy + dRy);
+    ctx.lineTo(cx - dRx, dcy);
+    ctx.closePath();
+
+    if (tunedNow) {
+      ctx.save();
+      ctx.shadowColor = 'rgba(' + r + ',' + g + ',' + b + ',0.95)';
+      ctx.shadowBlur = 24;
+      ctx.fillStyle = 'rgba(' + r + ',' + g + ',' + b + ',1)';
+      ctx.fill();
+      ctx.restore();
+      var s2 = 0.44;
+      ctx.beginPath();
+      ctx.moveTo(cx, dcy - dRy * s2);
+      ctx.lineTo(cx + dRx * s2, dcy);
+      ctx.lineTo(cx, dcy + dRy * s2);
+      ctx.lineTo(cx - dRx * s2, dcy);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(228,255,246,0.88)';
+      ctx.fill();
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,0.055)';
+      ctx.fill();
+      if (live) {
+        ctx.save();
+        ctx.shadowColor = 'rgba(' + r + ',' + g + ',' + b + ',0.75)';
+        ctx.shadowBlur = 12;
+        ctx.lineWidth = 1.7;
+        ctx.strokeStyle = 'rgba(' + r + ',' + g + ',' + b + ',0.85)';
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = 'rgba(255,255,255,0.32)';
+        ctx.stroke();
+      }
+    }
   }
 
   function drawStrobe() {
@@ -1324,11 +1354,11 @@
     }
     view.alpha = alpha;
 
-    // needle (damped)
+    // damped cents for the LED bar + strobe
     var clamped = clamp(live.cents, -55, 55);
-    var needleTarget = clamped * alpha;
+    var centsTarget = clamped * alpha;
     var k = 1 - Math.exp(-dt / 0.055);
-    view.needle += (needleTarget - view.needle) * k;
+    view.smoothCents += (centsTarget - view.smoothCents) * k;
 
     // state + colour
     var st = 'idle';
@@ -1344,8 +1374,8 @@
     view.rgb[2] += (tgt[2] - view.rgb[2]) * ck;
 
     // strobe phase: flat drifts left, sharp drifts right, in tune stops
-    if (alpha > 0.05 && Math.abs(view.needle) > STROBE_DEADZONE) {
-      view.strobePhase += view.needle * STROBE_PX_PER_CENT * dt;
+    if (alpha > 0.05 && Math.abs(view.smoothCents) > STROBE_DEADZONE) {
+      view.strobePhase += view.smoothCents * STROBE_PX_PER_CENT * dt;
       var period = sgeo.period || 32;
       if (view.strobePhase > period * 1024 || view.strobePhase < -period * 1024) {
         view.strobePhase %= period;
@@ -1354,7 +1384,7 @@
 
     updateTune(now);
     updateChips();
-    drawArc();
+    drawLED();
     drawStrobe();
     updateTexts();
     updateRefLabel();
@@ -1403,7 +1433,7 @@
         resumeContext();
         requestWakeLock();
         resetPitch();
-        layoutArc();
+        layoutLED();
         layoutStrobe();
       }
     } else {
@@ -1463,26 +1493,26 @@
     updateStaticUI();
     updateMicUI();
 
-    arcCanvasCtx = elArcCanvas.getContext('2d');
+    ledCanvasCtx = elLedCanvas.getContext('2d');
     strobeCanvasCtx = elStrobeCanvas.getContext('2d');
-    layoutArc();
+    layoutLED();
     layoutStrobe();
 
     if (window.ResizeObserver) {
       var ro = new ResizeObserver(function () {
-        layoutArc();
+        layoutLED();
         layoutStrobe();
       });
-      ro.observe(elArcWrap);
+      ro.observe(elLedWrap);
       ro.observe(elStrobeWrap);
     }
     window.addEventListener('resize', function () {
-      layoutArc();
+      layoutLED();
       layoutStrobe();
     });
     window.addEventListener('orientationchange', function () {
       window.setTimeout(function () {
-        layoutArc();
+        layoutLED();
         layoutStrobe();
       }, 250);
     });
