@@ -17,8 +17,10 @@
 
   var MIN_FREQ = 55;          // A1 — covers Drop D, Open G, DADGAD, Eb
   var MAX_FREQ = 1300;
-  var CLARITY_MIN = 0.55;     // NSDF peak threshold for voiced signal
-  var NOISE_GATE_MIN = 0.0028; // RMS gate floor
+  var CLARITY_MIN = 0.42;     // NSDF peak threshold for voiced signal
+  var NOISE_GATE_MIN = 0.0005; // RMS gate floor (iPhone raw mic level is tiny)
+  var NOISE_FLOOR_MIN = 0.0002;
+  var NOISE_FLOOR_MAX = 0.004; // keep adaptive gate from sticking after loud sounds
   var MPM_K = 0.88;           // key-maximum tolerance
 
   var ANALYZE_INTERVAL_MS = 40; // ~25 Hz analysis rate
@@ -36,7 +38,8 @@
 
   var HISTORY_LEN = 5;          // median window
   var EMA_ALPHA = 0.5;          // EMA after median
-  var JUMP_RESET_CENTS = 120;   // note-change detection
+  var JUMP_RESET_CENTS = 100;   // note-change detection
+  var JUMP_CONFIRM_FRAMES = 2;  // large jump must repeat this many frames
 
   var TONE_MS = 1800;
 
@@ -74,6 +77,7 @@
   var elLedCanvas = $('ledCanvas');
   var elStrobeWrap = $('strobeWrap');
   var elStrobeCanvas = $('strobeCanvas');
+  var elInputLevel = $('inputLevel');
   var elNoteDisplay = $('noteDisplay');
   var elNoteLetter = $('noteLetter');
   var elNoteAcc = $('noteAcc');
@@ -109,6 +113,7 @@
     refPlaying: false,
     lastAnalyzeAt: 0,
     wakeLock: null,
+    lastResumeAt: 0,
     statusMsg: ''     // important message kept on screen (mic requesting / errors)
   };
 
@@ -133,8 +138,12 @@
     hist: [],
     smoothLog2: null,
     lastGoodAt: 0,
-    noiseFloor: 0.001
+    noiseFloor: 0.0002,
+    pendingJump: null,
+    pendingJumpN: 0
   };
+
+  var input = { raw: 0, level: 0, shown: -1 };
 
   var live = {
     valid: false,
@@ -308,6 +317,8 @@
     pitch.hist.length = 0;
     pitch.smoothLog2 = null;
     pitch.lastGoodAt = 0;
+    pitch.pendingJump = null;
+    pitch.pendingJumpN = 0;
     live.valid = false;
     view.smoothCents = 0;
     view.alpha = 0;
@@ -381,8 +392,10 @@
       if (req.timer) { clearTimeout(req.timer); req.timer = 0; }
     };
 
+    // Keep raw level on iOS (no echo cancel / noise suppress), but leave
+    // autoGainControl at the platform default so quiet iPhone input is lifted.
     var constraints = {
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+      audio: { echoCancellation: false, noiseSuppression: false }
     };
     var onOk = function (stream) {
       if (req.timedOut) { stopTracks(stream); return; }
@@ -454,8 +467,9 @@
       audio.source.connect(audio.analyser);
 
       // keep Safari's audio graph pulling without making any sound
+      // 1e-5 instead of 0 so WebKit never skips pulling the audio graph
       audio.mute = ctx.createGain();
-      audio.mute.gain.value = 0;
+      audio.mute.gain.value = 1e-5;
       audio.source.connect(audio.mute);
       audio.mute.connect(ctx.destination);
 
@@ -755,11 +769,14 @@
     }
     var rms = Math.sqrt(ss / W);
 
+    // live mic input level for the slim level meter (0..1)
+    input.raw = Math.min(1, rms * 18);
+
     // adaptive noise gate
     var gate = Math.max(NOISE_GATE_MIN, pitch.noiseFloor * 2.5);
     if (rms < gate) {
       pitch.noiseFloor += (rms - pitch.noiseFloor) * 0.05;
-      pitch.noiseFloor = clamp(pitch.noiseFloor, 0.0002, 0.02);
+      pitch.noiseFloor = clamp(pitch.noiseFloor, NOISE_FLOOR_MIN, NOISE_FLOOR_MAX);
       return;
     }
 
@@ -831,7 +848,7 @@
     }
     if (highest < CLARITY_MIN) {
       pitch.noiseFloor += (rms - pitch.noiseFloor) * 0.01;
-      pitch.noiseFloor = clamp(pitch.noiseFloor, 0.0002, 0.02);
+      pitch.noiseFloor = clamp(pitch.noiseFloor, NOISE_FLOOR_MIN, NOISE_FLOOR_MAX);
       return;
     }
 
@@ -867,12 +884,27 @@
   function onPitch(freq, rms, now) {
     var h = pitch.hist;
 
-    // sudden jump = new note: drop history so the needle responds at once
+    // sudden jump (> 100¢) = possible new note. Require the new pitch to show
+    // up on consecutive frames before switching, so a brief harmonic or
+    // octave glitch does not throw the reading.
     if (h.length > 0) {
       var jump = Math.abs(1200 * Math.log2(freq / h[h.length - 1]));
       if (jump > JUMP_RESET_CENTS) {
+        if (pitch.pendingJump !== null &&
+            Math.abs(1200 * Math.log2(freq / pitch.pendingJump)) < JUMP_RESET_CENTS) {
+          pitch.pendingJumpN++;
+        } else {
+          pitch.pendingJump = freq;
+          pitch.pendingJumpN = 1;
+        }
+        if (pitch.pendingJumpN < JUMP_CONFIRM_FRAMES) return;
         h.length = 0;
         pitch.smoothLog2 = null;
+        pitch.pendingJump = null;
+        pitch.pendingJumpN = 0;
+      } else {
+        pitch.pendingJump = null;
+        pitch.pendingJumpN = 0;
       }
     }
     h.push(freq);
@@ -1407,10 +1439,27 @@
     if (dt < 0) dt = 0;
     if (dt > 0.1) dt = 0.1;
 
+    // iOS Safari can suspend the context behind our back — recover it
+    if (state.running && audio.ctx && audio.ctx.state === 'suspended' &&
+        (now - state.lastResumeAt) > 500) {
+      state.lastResumeAt = now;
+      resumeContext();
+    }
+
     if (state.running && !state.refPlaying && audio.analyser &&
         (now - state.lastAnalyzeAt) >= ANALYZE_INTERVAL_MS) {
       state.lastAnalyzeAt = now;
       analyzeFrame(now);
+    }
+
+    // slim mic input level meter (0..1, smoothed)
+    var lvlTarget = (state.running && !state.refPlaying && audio.analyser) ? input.raw : 0;
+    input.level += (lvlTarget - input.level) * (1 - Math.exp(-dt / 0.07));
+    if (input.level < 0.002) input.level = 0;
+    var lvlShown = Math.round(input.level * 500) / 500;
+    if (lvlShown !== input.shown) {
+      input.shown = lvlShown;
+      if (elInputLevel) elInputLevel.style.transform = 'scaleX(' + lvlShown.toFixed(3) + ')';
     }
 
     // reading visibility (hold, then fade)
@@ -1423,10 +1472,12 @@
     }
     view.alpha = alpha;
 
-    // damped cents for the LED bar + strobe
+    // damped cents for the LED bar + strobe: snappy when the error is large,
+    // heavy (0.14 s) inside ±6¢ so the needle/LED does not chatter
     var clamped = clamp(live.cents, -55, 55);
     var centsTarget = clamped * alpha;
-    var k = 1 - Math.exp(-dt / 0.055);
+    var nearTarget = Math.abs(centsTarget) <= 6;
+    var k = 1 - Math.exp(-dt / (nearTarget ? 0.14 : 0.055));
     view.smoothCents += (centsTarget - view.smoothCents) * k;
 
     // state + colour
