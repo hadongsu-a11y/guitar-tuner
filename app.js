@@ -1239,7 +1239,7 @@
     var g = rgb[1] | 0;
     var b = rgb[2] | 0;
     var alpha = view.alpha;
-    var live = alpha > 0.04 && live.valid;
+    var isLive = alpha > 0.04 && live.valid;
     var cAbs = Math.min(METER_RANGE, Math.abs(view.smoothCents));
     var neg = view.smoothCents < 0;
     var step = METER_RANGE / N;
@@ -1257,7 +1257,7 @@
     }
 
     // lit segments: from the centre outward on the active side
-    if (live) {
+    if (isLive) {
       var last = Math.min(N, Math.ceil(cAbs / step));
       for (var k = 1; k <= N; k++) {
         var bri = clamp((cAbs - (k - 1) * step) / step, 0, 1);
@@ -1289,7 +1289,7 @@
     ctx.font = '800 ' + glyph + 'px -apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    var sideLit = live && cAbs >= 0.8;
+    var sideLit = isLive && cAbs >= 0.8;
     var leftOn = sideLit && neg;
     var rightOn = sideLit && !neg;
 

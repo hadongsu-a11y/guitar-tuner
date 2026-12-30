@@ -5,7 +5,7 @@
  * so fixes reach iOS Safari on the next load.
  */
 
-var CACHE_NAME = 'guitar-tuner-v1.02';
+var CACHE_NAME = 'guitar-tuner-v1.03';
 var ASSETS = [
   './',
   './index.html',
