@@ -108,7 +108,8 @@
     running: false,
     refPlaying: false,
     lastAnalyzeAt: 0,
-    wakeLock: null
+    wakeLock: null,
+    statusMsg: ''     // important message kept on screen (mic requesting / errors)
   };
 
   var audio = {
@@ -349,37 +350,92 @@
 
   // ------------------------------------------------------------------ microphone
 
+  var MIC_TIMEOUT_MS = 10000;
+  var MIC_TIMEOUT_MSG = '마이크 응답이 없어요. Safari 설정 → 마이크 권한을 확인해 주세요.';
+
   function startMic() {
+    // Immediate visible feedback on tap (iOS Safari gives no hover/active state)
+    elMicLabel.textContent = '마이크 요청 중…';
+    state.statusMsg = '마이크 권한을 허용해 주세요';
+    setText(elNoteSub, state.statusMsg);
+
     if (micBusy) return;
-    var ctx = resumeContext(); // created/resumed inside the tap gesture (iOS)
-    if (!ctx) {
-      showToast('이 브라우저에서는 오디오를 사용할 수 없어요. Safari에서 열어 주세요.');
-      return;
-    }
+
+    // Resume AudioContext inside the gesture, but never block getUserMedia if it fails
+    try { resumeContext(); } catch (e) { /* ignore */ }
+
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      showToast('마이크는 HTTPS 주소의 Safari에서만 사용할 수 있어요. https://hadongsu-a11y.github.io/guitar-tuner/ 를 열어 주세요.');
+      var noApi = '마이크는 HTTPS 주소의 Safari에서만 사용할 수 있어요. https://hadongsu-a11y.github.io/guitar-tuner/ 를 열어 주세요.';
+      state.statusMsg = noApi;
+      setText(elNoteSub, noApi);
+      updateMicUI();
+      showToast(noApi);
       return;
     }
+
     micBusy = true;
+    var req = { done: false, timedOut: false, timer: 0 };
+    var finish = function () {
+      req.done = true;
+      micBusy = false;
+      if (req.timer) { clearTimeout(req.timer); req.timer = 0; }
+    };
+
     var constraints = {
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
     };
-    navigator.mediaDevices.getUserMedia(constraints).then(function (stream) {
-      micBusy = false;
+    var onOk = function (stream) {
+      if (req.timedOut) { stopTracks(stream); return; }
+      finish();
+      state.statusMsg = '';
       onMicStream(stream);
-    }, function (err) {
-      if (err && (err.name === 'OverconstrainedError' || err.name === 'TypeError')) {
-        navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
-          micBusy = false;
-          onMicStream(stream);
-        }, function (err2) {
-          micBusy = false;
-          handleMicError(err2);
-        });
+    };
+    var onFail = function (err) {
+      if (req.timedOut) return;
+      finish();
+      handleMicError(err);
+    };
+
+    req.timer = window.setTimeout(function () {
+      if (req.done) return;
+      req.timedOut = true;
+      micBusy = false;
+      req.timer = 0;
+      state.statusMsg = MIC_TIMEOUT_MSG;
+      updateMicUI();
+      setText(elNoteSub, MIC_TIMEOUT_MSG);
+      showToast(MIC_TIMEOUT_MSG);
+    }, MIC_TIMEOUT_MS);
+
+    var gum = null;
+    try {
+      gum = navigator.mediaDevices.getUserMedia(constraints);
+    } catch (e) {
+      finish();
+      handleMicError(e);
+      return;
+    }
+    if (!gum || !gum.then) {
+      finish();
+      handleMicError({ name: 'NotSupportedError', message: 'getUserMedia returned no promise' });
+      return;
+    }
+    gum.then(onOk, function (err) {
+      var name = err && err.name ? err.name : '';
+      if (name === 'OverconstrainedError' || name === 'TypeError' ||
+          name === 'NotSupportedError' || name === 'ConstraintNotSatisfiedError') {
+        var simple = null;
+        try {
+          simple = navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch (e2) {
+          onFail(e2);
+          return;
+        }
+        if (simple && simple.then) simple.then(onOk, onFail);
+        else onFail(err);
         return;
       }
-      micBusy = false;
-      handleMicError(err);
+      onFail(err);
     });
   }
 
@@ -428,6 +484,7 @@
     resetPitch();
     resetSession();
     state.running = true;
+    state.statusMsg = '';
     updateMicUI();
     requestWakeLock();
   }
@@ -466,6 +523,7 @@
   }
 
   function handleMicError(err) {
+    micBusy = false;
     var name = err && err.name ? err.name : '';
     var msg;
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
@@ -479,8 +537,18 @@
     } else {
       msg = '마이크를 켜지 못했어요' + (err && err.message ? ' (' + err.message + ')' : '') + '. 다시 시도해 주세요.';
     }
+    if (name) msg += ' [' + name + ']';
     state.running = false;
+    state.statusMsg = msg;
     updateMicUI();
+    setText(elNoteSub, msg);
+    showToast(msg);
+  }
+
+  function reportUnexpectedError(text) {
+    var msg = text ? ('오류: ' + text) : '오류가 발생했어요';
+    state.statusMsg = msg;
+    setText(elNoteSub, msg);
     showToast(msg);
   }
 
@@ -1021,6 +1089,7 @@
       sub = state.running ? '기타를 연주하세요' : '마이크를 켜고 연주하세요';
     }
     if (state.refPlaying) sub = '기준음 재생 중…';
+    if (state.statusMsg) sub = state.statusMsg;
 
     setData(elNoteDisplay, 'mode', mode);
     setData(elNoteDisplay, 'state', stateName);
@@ -1484,6 +1553,18 @@
   });
 
   // ------------------------------------------------------------------ init
+
+  window.onerror = function (message) {
+    try { reportUnexpectedError(String(message || '스크립트 오류')); } catch (e) { /* ignore */ }
+    return false;
+  };
+  window.addEventListener('unhandledrejection', function (ev) {
+    try {
+      var r = ev && ev.reason;
+      var m = r ? (r.message || String(r)) : '알 수 없는 오류';
+      reportUnexpectedError(m);
+    } catch (e) { /* ignore */ }
+  });
 
   function init() {
     loadSettings();

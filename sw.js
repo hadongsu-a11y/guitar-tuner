@@ -1,8 +1,11 @@
 'use strict';
 
-/* Guitar Tuner — cache-first offline service worker. */
+/* Guitar Tuner — network-first service worker.
+ * HTML/JS/CSS always come from the network when online (cache only as offline fallback),
+ * so fixes reach iOS Safari on the next load.
+ */
 
-var CACHE_NAME = 'guitar-tuner-v2';
+var CACHE_NAME = 'guitar-tuner-v1.01';
 var ASSETS = [
   './',
   './index.html',
@@ -37,27 +40,51 @@ self.addEventListener('activate', function (event) {
   );
 });
 
+function cachePut(req, res) {
+  if (res && res.ok && res.type === 'basic') {
+    var copy = res.clone();
+    caches.open(CACHE_NAME).then(function (cache) {
+      cache.put(req, copy);
+    }).catch(function () {});
+  }
+  return res;
+}
+
+function networkFirst(req) {
+  return fetch(req, { cache: 'no-store' }).then(function (res) {
+    return cachePut(req, res);
+  }).catch(function () {
+    return caches.match(req, { ignoreSearch: true }).then(function (hit) {
+      if (hit) return hit;
+      if (req.mode === 'navigate') return caches.match('./index.html');
+      return Response.error();
+    });
+  });
+}
+
+function cacheFirst(req) {
+  return caches.match(req, { ignoreSearch: true }).then(function (hit) {
+    if (hit) return hit;
+    return fetch(req).then(function (res) {
+      return cachePut(req, res);
+    }).catch(function () {
+      if (req.mode === 'navigate') return caches.match('./index.html');
+      return Response.error();
+    });
+  });
+}
+
 self.addEventListener('fetch', function (event) {
   var req = event.request;
   if (req.method !== 'GET') return;
   var url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  event.respondWith(
-    caches.match(req).then(function (hit) {
-      if (hit) return hit;
-      return fetch(req).then(function (res) {
-        if (res && res.ok && res.type === 'basic') {
-          var copy = res.clone();
-          caches.open(CACHE_NAME).then(function (cache) {
-            cache.put(req, copy);
-          });
-        }
-        return res;
-      }).catch(function () {
-        if (req.mode === 'navigate') return caches.match('./index.html');
-        return Response.error();
-      });
-    })
-  );
+  var path = url.pathname;
+  var isFresh = req.mode === 'navigate' ||
+    path === '/' ||
+    path.charAt(path.length - 1) === '/' ||
+    /\.(html|js|css)$/i.test(path);
+
+  event.respondWith(isFresh ? networkFirst(req) : cacheFirst(req));
 });

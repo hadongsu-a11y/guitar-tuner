@@ -110,6 +110,19 @@ button:focus-visible {
   color: #3d4856;
 }
 
+.brand-ver {
+  margin-left: 2px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
 .calib {
   display: flex;
   align-items: stretch;
@@ -769,6 +782,8 @@ button:focus-visible {
 .btn-mic {
   flex: 1 1 auto;
   min-width: 0;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
   border-color: rgba(16, 185, 129, 0.55);
   background: linear-gradient(180deg, #12c489 0%, #0ea56f 100%);
   color: #04150e;
