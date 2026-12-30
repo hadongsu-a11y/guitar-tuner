@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Guitar Tuner</title>
+<meta name="description" content="정밀 스트로브 기타 튜너 — 실시간 피치 감지, 6줄 프리셋, 오프라인 사용">
+<meta name="theme-color" content="#0b0d10">
+<meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tuner">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 17.5a8 8 0 0 1 16 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        <path d="M12 17.5V6.5" stroke="#10b981" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="12" cy="17.5" r="1.9" fill="#10b981"/>
+      </svg>
+      <span class="brand-name">GUITAR TUNER</span>
+    </div>
+    <div class="calib" role="group" aria-label="A4 기준 주파수">
+      <button type="button" id="calMinus" class="calib-btn" aria-label="기준 주파수 낮추기">−</button>
+      <button type="button" id="calValue" class="calib-value" aria-label="기준 주파수를 440Hz로 되돌리기">440<span class="u"> Hz</span></button>
+      <button type="button" id="calPlus" class="calib-btn" aria-label="기준 주파수 높이기">+</button>
+    </div>
+  </header>
+
+  <nav class="presets" id="presets" aria-label="튜닝 프리셋"></nav>
+
+  <main class="panel">
+    <div class="arc-wrap" id="arcWrap">
+      <canvas id="arcCanvas" aria-hidden="true"></canvas>
+    </div>
+
+    <div class="note-display" id="noteDisplay" data-mode="idle" data-state="idle">
+      <div class="note-letter-row">
+        <span class="note-letter" id="noteLetter">–</span>
+        <span class="note-marks"><span class="note-acc" id="noteAcc"></span><span class="note-oct" id="noteOct"></span></span>
+      </div>
+      <div class="note-sub" id="noteSub">마이크를 켜고 연주하세요</div>
+    </div>
+
+    <div class="readout" id="readout">
+      <div class="readout-cell left">
+        <div class="readout-val"><span id="hzNow">––</span><span class="unit">Hz</span></div>
+        <div class="readout-lbl">현재</div>
+      </div>
+      <div class="readout-cell center">
+        <div class="readout-val c-idle" id="centsVal">–</div>
+        <div class="readout-lbl">오차</div>
+      </div>
+      <div class="readout-cell right">
+        <div class="readout-val"><span id="hzTarget">––</span><span class="unit">Hz</span></div>
+        <div class="readout-lbl">목표</div>
+      </div>
+    </div>
+
+    <div class="strobe-wrap" id="strobeWrap">
+      <canvas id="strobeCanvas" aria-hidden="true"></canvas>
+    </div>
+  </main>
+
+  <section class="strings-section">
+    <div class="strings-head" id="stringsHead" data-mode="auto">
+      <span class="mode-label"><i class="dot" aria-hidden="true"></i><span id="modeLabel">자동 매칭</span></span>
+      <span class="mode-hint" id="modeHint">줄을 탭하면 고정</span>
+    </div>
+    <div class="strings" id="strings" role="group" aria-label="기타 줄 선택"></div>
+  </section>
+
+  <footer class="deck">
+    <button type="button" id="refBtn" class="btn btn-ref" aria-pressed="false" aria-label="기준음 듣기">
+      <svg class="ref-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" fill="currentColor"/>
+        <path class="wave w1" d="M15.4 9.2a4 4 0 0 1 0 5.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        <path class="wave w2" d="M17.9 6.8a7.4 7.4 0 0 1 0 10.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+      </svg>
+      <span class="ref-text"><span class="ref-cap">기준음</span><span class="ref-note" id="refNote">E2</span></span>
+    </button>
+    <button type="button" id="micBtn" class="btn btn-mic" aria-pressed="false">
+      <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="9" y="3.5" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+      <span class="led" aria-hidden="true"></span>
+      <span id="micLabel">튜닝 시작</span>
+    </button>
+  </footer>
+
+  <div class="toast" id="toast" role="alert" aria-live="assertive"></div>
+</div>
+<script src="app.js" defer></script>
+</body>
+</html>
